@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>广东英豪传 - 格斗游戏</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: linear-gradient(135deg, #1a0a0a 0%, #2d1810 50%, #1a0a0a 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Microsoft YaHei', 'SimHei', sans-serif;
+            overflow: hidden;
+        }
+
+        #gameContainer {
+            position: relative;
+            width: 1200px;
+            height: 700px;
+            background: linear-gradient(180deg, #0a1628 0%, #1a2a4a 100%);
+            border: 4px solid #d4a84b;
+            border-radius: 8px;
+            box-shadow: 0 0 30px rgba(212, 168, 75, 0.3), inset 0 0 60px rgba(0, 0, 0, 0.5);
+        }
+
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            image-rendering: pixelated;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateX(-50px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="1200" height="700"></canvas>
+    </div>
+
+    <script>
+    (function() {
+        'use strict';
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const W = 1200;
+        const H = 700;
+        const GROUND_Y = 580;
+        const GRAVITY = 1800;
+
+        const COLORS = {
+            red: '#C41E3A',
+            gold: '#DAA520',
+            darkGold: '#B8860B',
+            blue: '#1E90FF',
+            green: '#228B22',
+            orange: '#FF8C00',
+            white: '#FFFFFF',
+            black: '#000000',
+            gray: '#808080'
+        };
+
+        const HEROES = {
+            '袁崇焕': {
+                desc: '明末抗清名将，广东东莞人',
+                hp: 1100, attack: 95, defense: 80, speed: 250,
+                color: '#3498db', skill1: '穿云剑', skill2: '护国盾',
+                skill1Cd: 4, skill2Cd: 6
+            },
+            '黄忠': {
+                desc: '蜀汉五虎上将',
+                hp: 900, attack: 110, defense: 50, speed: 200,
+                color: '#f39c12', skill1: '连环箭', skill2: '落日弓',
+                skill1Cd: 3, skill2Cd: 8
+            },
+            '袁世凯': {
+                desc: '北洋军阀首领',
+                hp: 1300, attack: 130, defense: 90, speed: 180,
+                color: '#8B4513', skill1: '霸王拳', skill2: '天崩拳',
+                skill1Cd: 5, skill2Cd: 10
+            },
+            '吴三桂': {
+                desc: '明末清初将领',
+                hp: 950, attack: 100, defense: 60, speed: 350,
+                color: '#9b59b6', skill1: '闪电刀', skill2: '疾风步',
+                skill1Cd: 3, skill2Cd: 5
+            },
+            '黄飞鸿': {
+                desc: '清末武术宗师，广东佛山人',
+                hp: 1000, attack: 105, defense: 70, speed: 300,
+                color: '#27ae60', skill1: '洪拳', skill2: '佛山无影脚',
+                skill1Cd: 4, skill2Cd: 7
+            },
+            '叶问': {
+                desc: '咏春拳宗师，广东佛山人',
+                hp: 850, attack: 115, defense: 55, speed: 320,
+                color: '#7f8c8d', skill1: '日字冲拳', skill2: '标指',
+                skill1Cd: 3.5, skill2Cd: 6.5
+            }
+        };
+
+        const HERO_NAMES = Object.keys(HEROES);
+        const MENU_ITEMS = ['开始对战', '角色图鉴', '操控说明'];
+
+        let gameState = {
+            screen: 'menu',
+            player1Hero: null,
+            player2Hero: null,
+            p1SelectIndex: 0,
+            p2SelectIndex: 2,
+            p1Confirmed: false,
+            p2Confirmed: false,
+            galleryIndex: 0,
+            menuIndex: 0,
+            twoPlayerMode: true,
+            winner: null,
+            gameOverTimer: 0
+        };
+
+        let players = [null, null];
+        let particles = [];
+        let damageTexts = [];
+        let keys = {};
+        let lastTime = 0;
+
+        class Fighter {
+            constructor(name, x, isPlayer1) {
+                const data = HEROES[name];
+                this.name = name;
+                this.maxHp = data.hp;
+                this.hp = data.hp;
+                this.attack = data.attack;
+                this.defense = data.defense;
+                this.speed = data.speed;
+                this.color = data.color;
+                this.skill1 = data.skill1;
+                this.skill2 = data.skill2;
+                this.skill1Cd = data.skill1Cd;
+                this.skill2Cd = data.skill2Cd;
+                this.cd1 = 0;
+                this.cd2 = 0;
+
+                this.x = x;
+                this.y = GROUND_Y;
+                this.vx = 0;
+                this.vy = 0;
+                this.w = 70;
+                this.h = 120;
+                this.isPlayer1 = isPlayer1;
+                this.facingRight = isPlayer1;
+                this.grounded = true;
+
+                this.attacking = false;
+                this.attackTimer = 0;
+                this.usingSkill1 = false;
+                this.usingSkill2 = false;
+                this.skillTimer = 0;
+                this.hit = false;
+                this.hitTimer = 0;
+                this.animTimer = 0;
+            }
+
+            update(dt) {
+                this.animTimer += dt;
+
+                if (this.hit) {
+                    this.hitTimer -= dt;
+                    if (this.hitTimer <= 0) this.hit = false;
+                }
+                if (this.attacking) {
+                    this.attackTimer -= dt;
+                    if (this.attackTimer <= 0) this.attacking = false;
+                }
+                if (this.usingSkill1 || this.usingSkill2) {
+                    this.skillTimer -= dt;
+                    if (this.skillTimer <= 0) {
+                        this.usingSkill1 = false;
+                        this.usingSkill2 = false;
+                    }
+                }
+                if (this.cd1 > 0) this.cd1 -= dt;
+                if (this.cd2 > 0) this.cd2 -= dt;
+
+                this.vy -= GRAVITY * dt;
+                this.x += this.vx * dt;
+                this.y += this.vy * dt;
+
+                if (this.y <= GROUND_Y) {
+                    this.y = GROUND_Y;
+                    this.vy = 0;
+                    this.grounded = true;
+                }
+
+                if (this.x < 0) this.x = 0;
+                if (this.x > W - this.w) this.x = W - this.w;
+
+                this.vx = 0;
+            }
+
+            moveLeft() {
+                this.vx = -this.speed;
+                this.facingRight = false;
+            }
+            moveRight() {
+                this.vx = this.speed;
+                this.facingRight = true;
+            }
+            jump() {
+                if (this.grounded) {
+                    this.vy = this.speed * 1.8;
+                    this.grounded = false;
+                }
+            }
+            attack() {
+                if (!this.attacking && !this.usingSkill1 && !this.usingSkill2) {
+                    this.attacking = true;
+                    this.attackTimer = 0.25;
+                }
+            }
+            useSkill1() {
+                if (this.cd1 <= 0 && !this.usingSkill1 && !this.usingSkill2) {
+                    this.usingSkill1 = true;
+                    this.skillTimer = 0.7;
+                    this.cd1 = this.skill1Cd;
+                    createParticles(this.x + this.w/2, this.y + this.h/2, '#ffff00', 15);
+                }
+            }
+            useSkill2() {
+                if (this.cd2 <= 0 && !this.usingSkill1 && !this.usingSkill2) {
+                    this.usingSkill2 = true;
+                    this.skillTimer = 0.9;
+                    this.cd2 = this.skill2Cd;
+                    createParticles(this.x + this.w/2, this.y + this.h/2, '#ff4444', 20);
+                }
+            }
+
+            getAttackRange() {
+                if (this.usingSkill1) return this.w * 2.5;
+                if (this.usingSkill2) return this.w * 3;
+                return this.w * 1.5;
+            }
+
+            getAttackDamage() {
+                if (this.usingSkill1) return this.attack * 1.8;
+                if (this.usingSkill2) return this.attack * 2.5;
+                return this.attack;
+            }
+
+            takeDamage(dmg) {
+                const actual = Math.max(1, dmg - this.defense * 0.4);
+                this.hp -= Math.floor(actual);
+                if (this.hp < 0) this.hp = 0;
+                this.hit = true;
+                this.hitTimer = 0.2;
+                damageTexts.push({
+                    x: this.x + this.w/2,
+                    y: this.y,
+                    text: Math.floor(actual).toString(),
+                    timer: 1
+                });
+            }
+
+            isAlive() {
+                return this.hp > 0;
+            }
+
+            draw() {
+                ctx.save();
+
+                let bodyColor = this.color;
+                if (this.hit && Math.floor(this.hitTimer * 20) % 2 === 0) {
+                    bodyColor = '#ffffff';
+                } else if (this.attacking) {
+                    bodyColor = '#ff6600';
+                } else if (this.usingSkill1) {
+                    bodyColor = '#ffff00';
+                } else if (this.usingSkill2) {
+                    bodyColor = '#ff0000';
+                }
+
+                const bounce = Math.sin(this.animTimer * 8) * 2;
+                const drawY = this.y + (this.grounded ? bounce : 0);
+
+                ctx.fillStyle = bodyColor;
+                ctx.fillRect(this.x, drawY, this.w, this.h);
+
+                ctx.strokeStyle = COLORS.black;
+                ctx.lineWidth = 2;
+                ctx.strokeRect(this.x, drawY, this.w, this.h);
+
+                ctx.fillStyle = this.isPlayer1 ? COLORS.blue : COLORS.red;
+                ctx.fillRect(this.x - 3, drawY + this.h - 15, this.w + 6, 15);
+
+                ctx.fillStyle = COLORS.white;
+                ctx.font = 'bold 28px Microsoft YaHei';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.name[0], this.x + this.w/2, drawY + this.h/2);
+
+                if (this.attacking) {
+                    const attackX = this.facingRight ? this.x + this.w : this.x - this.getAttackRange() + this.w;
+                    ctx.fillStyle = 'rgba(255, 100, 0, 0.6)';
+                    ctx.fillRect(attackX, drawY + 20, this.getAttackRange() - this.w, this.h - 40);
+                }
+
+                if (this.usingSkill1 || this.usingSkill2) {
+                    const cx = this.facingRight ? this.x + this.w * 1.5 : this.x - this.w;
+                    const r = this.w * (this.usingSkill2 ? 1.8 : 1.4);
+                    ctx.beginPath();
+                    ctx.arc(cx, drawY + this.h/2, r, 0, Math.PI * 2);
+                    ctx.fillStyle = this.usingSkill1 ? 'rgba(255, 255, 0, 0.4)' : 'rgba(255, 0, 0, 0.4)';
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+        }
+
+        function createParticles(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                particles.push({
+                    x, y,
+                    vx: (Math.random() - 0.5) * 400,
+                    vy: (Math.random() - 0.5) * 400,
+                    color,
+                    life: 1,
+                    size: Math.random() * 8 + 4
+                });
+            }
+        }
+
+        function updateParticles(dt) {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.life -= dt * 2;
+                p.size *= 0.95;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+        }
+
+        function drawParticles() {
+            particles.forEach(p => {
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1;
+        }
+
+        function updateDamageTexts(dt) {
+            for (let i = damageTexts.length - 1; i >= 0; i--) {
+                const t = damageTexts[i];
+                t.y -= 60 * dt;
+                t.timer -= dt;
+                if (t.timer <= 0) damageTexts.splice(i, 1);
+            }
+        }
+
+        function drawDamageTexts() {
+            ctx.font = 'bold 24px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            damageTexts.forEach(t => {
+                ctx.globalAlpha = t.timer;
+                ctx.fillStyle = '#ff4444';
+                ctx.fillText('-' + t.text, t.x, t.y);
+            });
+            ctx.globalAlpha = 1;
+        }
+
+        function drawBackground() {
+            const grad = ctx.createLinearGradient(0, 0, 0, H);
+            grad.addColorStop(0, '#0a1628');
+            grad.addColorStop(0.7, '#1a2a4a');
+            grad.addColorStop(1, '#2d1810');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, H);
+
+            ctx.fillStyle = 'rgba(255, 215, 0, 0.03)';
+            for (let i = 0; i < 50; i++) {
+                const x = (i * 47 + Date.now() * 0.01) % W;
+                const y = (i * 31) % (H - 200) + 100;
+                ctx.beginPath();
+                ctx.arc(x, y, 2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.fillStyle = '#3d6b3d';
+            ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+            ctx.fillStyle = '#2d4d2d';
+            ctx.fillRect(0, GROUND_Y, W, 8);
+
+            for (let i = 0; i < W; i += 80) {
+                ctx.fillStyle = '#4d7d4d';
+                ctx.fillRect(i, GROUND_Y + 10, 60, 4);
+            }
+        }
+
+        function drawHealthBar(x, y, w, h, hp, maxHp, color, label) {
+            ctx.fillStyle = '#333';
+            ctx.fillRect(x, y, w, h);
+
+            const pct = hp / maxHp;
+            ctx.fillStyle = pct > 0.5 ? '#22cc22' : pct > 0.25 ? '#ccaa00' : '#cc2222';
+            ctx.fillRect(x, y, w * pct, h);
+
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(x, y, w, h);
+
+            ctx.fillStyle = COLORS.white;
+            ctx.font = 'bold 16px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            ctx.fillText(`${label} ${hp}/${maxHp}`, x + w/2, y - 8);
+        }
+
+        function drawMenu() {
+            drawBackground();
+
+            ctx.fillStyle = COLORS.gold;
+            ctx.font = 'bold 56px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            ctx.fillText('广东英豪传', W/2, 120);
+
+            ctx.fillStyle = COLORS.white;
+            ctx.font = '24px Microsoft YaHei';
+            ctx.fillText('英雄格斗游戏', W/2, 170);
+
+            MENU_ITEMS.forEach((item, i) => {
+                const y = 300 + i * 80;
+                const selected = i === gameState.menuIndex;
+
+                if (selected) {
+                    ctx.fillStyle = 'rgba(218, 165, 32, 0.3)';
+                    ctx.fillRect(W/2 - 150, y - 35, 300, 55);
+                    ctx.strokeStyle = COLORS.gold;
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(W/2 - 150, y - 35, 300, 55);
+                }
+
+                ctx.fillStyle = selected ? COLORS.gold : COLORS.white;
+                ctx.font = selected ? 'bold 28px Microsoft YaHei' : '24px Microsoft YaHei';
+                ctx.fillText(item, W/2, y);
+            });
+
+            ctx.fillStyle = COLORS.gray;
+            ctx.font = '18px Microsoft YaHei';
+            ctx.fillText('使用 ↑↓ 选择，Enter 确认', W/2, H - 40);
+        }
+
+        function drawCharacterSelect() {
+            drawBackground();
+
+            ctx.fillStyle = COLORS.gold;
+            ctx.font = 'bold 36px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            ctx.fillText('选择角色', W/2, 60);
+
+            const cardW = 180;
+            const cardH = 280;
+            const gap = 25;
+            const startX = (W - (HERO_NAMES.length * cardW + (HERO_NAMES.length - 1) * gap)) / 2;
+            const startY = 100;
+
+            HERO_NAMES.forEach((name, i) => {
+                const x = startX + i * (cardW + gap);
+                const data = HEROES[name];
+                const p1Selected = i === gameState.p1SelectIndex && !gameState.p1Confirmed;
+                const p2Selected = gameState.twoPlayerMode && i === gameState.p2SelectIndex && !gameState.p2Confirmed;
+
+                ctx.fillStyle = p1Selected ? 'rgba(30, 144, 255, 0.4)' : p2Selected ? 'rgba(255, 50, 50, 0.4)' : '#222';
+                ctx.fillRect(x, startY, cardW, cardH);
+
+                ctx.strokeStyle = p1Selected ? COLORS.blue : p2Selected ? COLORS.red : COLORS.darkGold;
+                ctx.lineWidth = p1Selected || p2Selected ? 4 : 2;
+                ctx.strokeRect(x, startY, cardW, cardH);
+
+                ctx.fillStyle = data.color;
+                ctx.fillRect(x + 55, startY + 15, 70, 70);
+
+                ctx.fillStyle = COLORS.white;
+                ctx.font = 'bold 22px Microsoft YaHei';
+                ctx.fillText(name, x + cardW/2, startY + 105);
+
+                ctx.font = '14px Microsoft YaHei';
+                ctx.fillStyle = '#aaa';
+                ctx.fillText(`HP: ${data.hp}`, x + 15, startY + 135);
+                ctx.fillText(`攻击: ${data.attack}`, x + 15, startY + 155);
+                ctx.fillText(`速度: ${data.speed}`, x + 15, startY + 175);
+
+                ctx.fillStyle = '#ffdd44';
+                ctx.font = '13px Microsoft YaHei';
+                ctx.fillText(data.skill1, x + 15, startY + 210);
+                ctx.fillText(data.skill2, x + 15, startY + 230);
+            });
+
+            ctx.fillStyle = COLORS.blue;
+            ctx.font = '20px Microsoft YaHei';
+            ctx.textAlign = 'left';
+            ctx.fillText('玩家1 (蓝): W/S选择 Q确认', 50, H - 100);
+
+            if (gameState.twoPlayerMode) {
+                ctx.fillStyle = COLORS.red;
+                ctx.textAlign = 'right';
+                ctx.fillText('玩家2 (红): ↑/↓选择 P确认', W - 50, H - 100);
+            }
+
+            ctx.fillStyle = COLORS.gray;
+            ctx.textAlign = 'center';
+            ctx.fillText('玩家1选择: ' + (gameState.player1Hero || '待选'), W/2 - 200, H - 60);
+            if (gameState.twoPlayerMode) {
+                ctx.fillText('玩家2选择: ' + (gameState.player2Hero || '待选'), W/2 + 200, H - 60);
+            }
+        }
+
+        function drawGallery() {
+            drawBackground();
+
+            ctx.fillStyle = COLORS.gold;
+            ctx.font = 'bold 40px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            ctx.fillText('角色图鉴', W/2, 70);
+
+            const hero = HEROES[HERO_NAMES[gameState.galleryIndex]];
+
+            ctx.fillStyle = 'rgba(30, 30, 40, 0.9)';
+            ctx.fillRect(80, 100, 350, 480);
+            ctx.strokeStyle = COLORS.gold;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(80, 100, 350, 480);
+
+            ctx.fillStyle = hero.color;
+            ctx.fillRect(180, 130, 150, 150);
+
+            ctx.fillStyle = COLORS.white;
+            ctx.font = 'bold 32px Microsoft YaHei';
+            ctx.fillText(HERO_NAMES[gameState.galleryIndex], 255, 310);
+
+            ctx.font = '18px Microsoft YaHei';
+            ctx.fillStyle = '#aaa';
+            ctx.fillText(hero.desc, 255, 345);
+
+            ctx.fillStyle = 'rgba(30, 30, 40, 0.9)';
+            ctx.fillRect(460, 100, 700, 480);
+            ctx.strokeStyle = COLORS.gold;
+            ctx.strokeRect(460, 100, 700, 480);
+
+            ctx.fillStyle = hero.color;
+            ctx.font = 'bold 36px Microsoft YaHei';
+            ctx.fillText(HERO_NAMES[gameState.galleryIndex], 810, 160);
+
+            ctx.fillStyle = COLORS.white;
+            ctx.font = '20px Microsoft YaHei';
+            ctx.textAlign = 'left';
+            ctx.fillText(`背景: ${hero.desc}`, 500, 220);
+            ctx.fillText(`生命值: ${hero.hp}`, 500, 260);
+            ctx.fillText(`攻击力: ${hero.attack}`, 500, 295);
+            ctx.fillText(`防御力: ${hero.defense}`, 500, 330);
+            ctx.fillText(`移动速度: ${hero.speed}`, 500, 365);
+
+            ctx.fillStyle = '#ffdd44';
+            ctx.font = '22px Microsoft YaHei';
+            ctx.fillText(`技能1: ${hero.skill1} (冷却 ${hero.skill1Cd}秒)`, 500, 420);
+            ctx.fillText(`技能2: ${hero.skill2} (冷却 ${hero.skill2Cd}秒)`, 500, 460);
+
+            ctx.fillStyle = COLORS.gray;
+            ctx.font = '16px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            ctx.fillText('按 ← → 选择角色，ESC 返回', W/2, H - 40);
+        }
+
+        function drawControls() {
+            drawBackground();
+
+            ctx.fillStyle = COLORS.gold;
+            ctx.font = 'bold 40px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            ctx.fillText('操控说明', W/2, 80);
+
+            ctx.fillStyle = 'rgba(20, 20, 30, 0.9)';
+            ctx.fillRect(100, 110, 480, 480);
+            ctx.strokeStyle = COLORS.blue;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(100, 110, 480, 480);
+
+            ctx.fillStyle = COLORS.blue;
+            ctx.font = 'bold 28px Microsoft YaHei';
+            ctx.fillText('玩家1', 340, 160);
+
+            ctx.fillStyle = COLORS.white;
+            ctx.font = '20px Microsoft YaHei';
+            ctx.textAlign = 'left';
+            const p1Controls = [
+                'W - 跳跃',
+                'A - 左移',
+                'D - 右移',
+                'J - 普通攻击',
+                'K - 技能1',
+                'L - 技能2'
+            ];
+            p1Controls.forEach((c, i) => {
+                ctx.fillText(c, 140, 210 + i * 45);
+            });
+
+            ctx.fillStyle = 'rgba(20, 20, 30, 0.9)';
+            ctx.fillRect(620, 110, 480, 480);
+            ctx.strokeStyle = COLORS.red;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(620, 110, 480, 480);
+
+            ctx.fillStyle = COLORS.red;
+            ctx.font = 'bold 28px Microsoft YaHei';
+            ctx.fillText('玩家2', 860, 160);
+
+            ctx.fillStyle = COLORS.white;
+            ctx.font = '20px Microsoft YaHei';
+            ctx.textAlign = 'left';
+            const p2Controls = [
+                '↑ - 跳跃',
+                '← - 左移',
+                '→ - 右移',
+                '1 - 普通攻击',
+                '2 - 技能1',
+                '3 - 技能2'
+            ];
+            p2Controls.forEach((c, i) => {
+                ctx.fillText(c, 660, 210 + i * 45);
+            });
+
+            ctx.fillStyle = COLORS.gold;
+            ctx.font = '18px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            ctx.fillText('按 ESC 返回主菜单', W/2, H - 40);
+        }
+
+        function drawGame() {
+            drawBackground();
+
+            drawHealthBar(50, 40, 500, 35, players[0].hp, players[0].maxHp, COLORS.blue, '玩家1: ' + players[0].name);
+            if (gameState.twoPlayerMode) {
+                drawHealthBar(W - 550, 40, 500, 35, players[1].hp, players[1].maxHp, COLORS.red, '玩家2: ' + players[1].name);
+            }
+
+            players.forEach(p => p.draw());
+
+            drawParticles();
+            drawDamageTexts();
+
+            ctx.fillStyle = COLORS.gray;
+            ctx.font = '14px Microsoft YaHei';
+            ctx.textAlign = 'left';
+            if (gameState.twoPlayerMode) {
+                ctx.fillText('P1: A/D移动 W跳跃 J攻击 K技能1 L技能2', 30, H - 30);
+                ctx.textAlign = 'right';
+                ctx.fillText('P2: ←/→移动 ↑跳跃 1攻击 2技能1 3技能2', W - 30, H - 30);
+            } else {
+                ctx.fillText('P1: A/D移动 W跳跃 J攻击 K技能1 L技能2', 30, H - 30);
+                ctx.textAlign = 'right';
+                ctx.fillText('电脑AI自动战斗', W - 30, H - 30);
+            }
+
+            if (gameState.winner) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, W, H);
+
+                ctx.fillStyle = COLORS.gold;
+                ctx.font = 'bold 56px Microsoft YaHei';
+                ctx.textAlign = 'center';
+                ctx.fillText('游戏结束', W/2, H/2 - 40);
+
+                ctx.font = 'bold 36px Microsoft YaHei';
+                ctx.fillStyle = gameState.winner === players[0].name ? COLORS.blue : COLORS.red;
+                ctx.fillText(gameState.winner + ' 获胜!', W/2, H/2 + 20);
+
+                ctx.fillStyle = COLORS.white;
+                ctx.font = '24px Microsoft YaHei';
+                ctx.fillText('按 Enter 返回主菜单', W/2, H/2 + 80);
+            }
+        }
+
+        function handlePlayer1Input() {
+            const p = players[0];
+            if (keys['KeyA'] || keys['a']) p.moveLeft();
+            if (keys['KeyD'] || keys['d']) p.moveRight();
+            if (keys['KeyW'] || keys['w']) p.jump();
+            if (keys['KeyJ'] || keys['j']) p.attack();
+            if (keys['KeyK'] || keys['k']) p.useSkill1();
+            if (keys['KeyL'] || keys['l']) p.useSkill2();
+        }
+
+        function handlePlayer2Input() {
+            if (!gameState.twoPlayerMode) return;
+            const p = players[1];
+            if (keys['ArrowLeft']) p.moveLeft();
+            if (keys['ArrowRight']) p.moveRight();
+            if (keys['ArrowUp']) p.jump();
+            if (keys['Digit1']) p.attack();
+            if (keys['Digit2']) p.useSkill1();
+            if (keys['Digit3']) p.useSkill2();
+        }
+
+        function handleAI() {
+            if (gameState.twoPlayerMode) return;
+            const ai = players[1];
+            const player = players[0];
+
+            const dx = player.x - ai.x;
+            const dist = Math.abs(dx);
+
+            if (dist > 150) {
+                if (dx > 0) ai.moveRight();
+                else ai.moveLeft();
+            } else if (dist < 80) {
+                if (dx > 0) ai.moveLeft();
+                else ai.moveRight();
+            }
+
+            if (dist < 200 && Math.random() < 0.03) ai.jump();
+            if (dist < 180 && Math.random() < 0.08) ai.attack();
+            if (dist < 250 && Math.random() < 0.015) ai.useSkill1();
+            if (dist < 300 && Math.random() < 0.01) ai.useSkill2();
+        }
+
+        function checkCombat() {
+            for (let i = 0; i < 2; i++) {
+                const attacker = players[i];
+                const defender = players[1 - i];
+
+                if (!attacker.attacking && !attacker.usingSkill1 && !attacker.usingSkill2) continue;
+                if (attacker.attackTimer <= 0 && attacker.skillTimer <= 0) continue;
+
+                const attackerCX = attacker.x + attacker.w/2;
+                const defenderCX = defender.x + defender.w/2;
+                const dist = Math.abs(attackerCX - defenderCX);
+
+                if (dist < attacker.getAttackRange()) {
+                    defender.takeDamage(attacker.getAttackDamage());
+                    attacker.attacking = false;
+                    attacker.usingSkill1 = false;
+                    attacker.usingSkill2 = false;
+                    createParticles(defender.x + defender.w/2, defender.y + defender.h/2, '#ff4444', 10);
+                }
+            }
+        }
+
+        function checkGameOver() {
+            if (!players[0].isAlive()) {
+                gameState.winner = players[1].name;
+                return true;
+            }
+            if (gameState.twoPlayerMode && !players[1].isAlive()) {
+                gameState.winner = players[0].name;
+                return true;
+            }
+            return false;
+        }
+
+        function update(dt) {
+            if (gameState.screen === 'game') {
+                handlePlayer1Input();
+                handlePlayer2Input();
+                handleAI();
+
+                players.forEach(p => p.update(dt));
+                updateParticles(dt);
+                updateDamageTexts(dt);
+                checkCombat();
+
+                if (checkGameOver()) {
+                    gameState.gameOverTimer = 0;
+                }
+
+                if (gameState.winner) {
+                    gameState.gameOverTimer += dt;
+                }
+            }
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, W, H);
+
+            switch (gameState.screen) {
+                case 'menu':
+                    drawMenu();
+                    break;
+                case 'select':
+                    drawCharacterSelect();
+                    break;
+                case 'gallery':
+                    drawGallery();
+                    break;
+                case 'controls':
+                    drawControls();
+                    break;
+                case 'game':
+                    drawGame();
+                    break;
+            }
+        }
+
+        function gameLoop(timestamp) {
+            const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+            lastTime = timestamp;
+
+            update(dt);
+            render();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        document.addEventListener('keydown', e => {
+            keys[e.code] = true;
+            keys[e.key] = true;
+
+            if (gameState.screen === 'menu') {
+                if (e.code === 'ArrowUp') {
+                    gameState.menuIndex = (gameState.menuIndex - 1 + MENU_ITEMS.length) % MENU_ITEMS.length;
+                }
+                if (e.code === 'ArrowDown') {
+                    gameState.menuIndex = (gameState.menuIndex + 1) % MENU_ITEMS.length;
+                }
+                if (e.code === 'Enter' || e.code === 'Space') {
+                    if (gameState.menuIndex === 0) {
+                        gameState.screen = 'select';
+                        gameState.twoPlayerMode = true;
+                    } else if (gameState.menuIndex === 1) {
+                        gameState.screen = 'gallery';
+                        gameState.galleryIndex = 0;
+                    } else if (gameState.menuIndex === 2) {
+                        gameState.screen = 'controls';
+                    }
+                }
+            }
+
+            if (gameState.screen === 'select') {
+                if (e.code === 'KeyW' || e.code === 'w') {
+                    if (!gameState.p1Confirmed) {
+                        gameState.p1SelectIndex = (gameState.p1SelectIndex - 1 + HERO_NAMES.length) % HERO_NAMES.length;
+                    }
+                }
+                if (e.code === 'KeyS' || e.code === 's') {
+                    if (!gameState.p1Confirmed) {
+                        gameState.p1SelectIndex = (gameState.p1SelectIndex + 1) % HERO_NAMES.length;
+                    }
+                }
+                if (e.code === 'KeyQ' || e.code === 'q') {
+                    gameState.p1Confirmed = true;
+                    gameState.player1Hero = HERO_NAMES[gameState.p1SelectIndex];
+                }
+
+                if (gameState.twoPlayerMode) {
+                    if (e.code === 'ArrowUp') {
+                        if (!gameState.p2Confirmed) {
+                            gameState.p2SelectIndex = (gameState.p2SelectIndex - 1 + HERO_NAMES.length) % HERO_NAMES.length;
+                        }
+                    }
+                    if (e.code === 'ArrowDown') {
+                        if (!gameState.p2Confirmed) {
+                            gameState.p2SelectIndex = (gameState.p2SelectIndex + 1) % HERO_NAMES.length;
+                        }
+                    }
+                    if (e.code === 'KeyP' || e.code === 'p') {
+                        gameState.p2Confirmed = true;
+                        gameState.player2Hero = HERO_NAMES[gameState.p2SelectIndex];
+                    }
+                }
+
+                if (gameState.p1Confirmed && (!gameState.twoPlayerMode || gameState.p2Confirmed)) {
+                    setTimeout(() => {
+                        players[0] = new Fighter(gameState.player1Hero, 150, true);
+                        players[1] = new Fighter(gameState.player2Hero, W - 250, false);
+                        gameState.screen = 'game';
+                        gameState.winner = null;
+                        particles = [];
+                        damageTexts = [];
+                    }, 500);
+                }
+            }
+
+            if (gameState.screen === 'gallery') {
+                if (e.code === 'ArrowLeft') {
+                    gameState.galleryIndex = (gameState.galleryIndex - 1 + HERO_NAMES.length) % HERO_NAMES.length;
+                }
+                if (e.code === 'ArrowRight') {
+                    gameState.galleryIndex = (gameState.galleryIndex + 1) % HERO_NAMES.length;
+                }
+                if (e.code === 'Escape') {
+                    gameState.screen = 'menu';
+                }
+            }
+
+            if (gameState.screen === 'controls') {
+                if (e.code === 'Escape') {
+                    gameState.screen = 'menu';
+                }
+            }
+
+            if (gameState.screen === 'game' && gameState.winner) {
+                if (e.code === 'Enter' || e.code === 'Escape') {
+                    gameState.screen = 'menu';
+                }
+            }
+        });
+
+        document.addEventListener('keyup', e => {
+            keys[e.code] = false;
+            keys[e.key] = false;
+        });
+
+        requestAnimationFrame(gameLoop);
+
+    })();
+    </script>
+</body>
+</html>
